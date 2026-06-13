@@ -1,6 +1,8 @@
 import assertModule from "assert";
 
 import {
+  DINOBOARD_EXPANDED_ACTION_POOL_ENCODING,
+  DINOBOARD_EXPANDED_ACTION_SPACE,
   DINOBOARD_MODULE_MASK_BITS,
   buildExpansionPublicSnapshot,
   buildPublicSnapshot,
@@ -85,6 +87,11 @@ test("encodes Splendor 2P action ranges", () => {
   assert.equal(encodeGemTableMoveAction({ type: "chooseNoble", args: { noble_slot: 2 } }), 62);
   assert.equal(encodeGemTableMoveAction({ type: "returnToken", args: { color: "gold" } }), 68);
   assert.equal(encodeGemTableMoveAction({ type: "pass", args: {} }), 69);
+  assert.equal(encodeGemTableMoveAction({ type: "buyMarket", args: { market_id: "orient", tier: 1, market_index: 0 } }), 70);
+  assert.equal(encodeGemTableMoveAction({ type: "reserveMarket", args: { market_id: "orient", tier: 3, market_index: 1 } }), 81);
+  assert.equal(encodeGemTableMoveAction({ type: "reserveDeck", args: { market_id: "orient", tier: 3 } }), 84);
+  assert.equal(encodeGemTableMoveAction({ type: "orientCopyColor", args: { color: "black" } }), 107);
+  assert.equal(encodeGemTableMoveAction({ type: "strongholdConquestSkip", args: {} }), 198);
 });
 
 test("decodes DinoBoard actions into Gem Table intents", () => {
@@ -93,6 +100,9 @@ test("decodes DinoBoard actions into Gem Table intents", () => {
   assert.deepEqual(decodeDinoAction(26), { type: "reserveDeck", args: { tier: 3 } });
   assert.deepEqual(decodeDinoAction(59), { type: "takeTokens", args: { colors: { black: 2 } } });
   assert.deepEqual(decodeDinoAction(68), { type: "returnToken", args: { color: "gold" } });
+  assert.deepEqual(decodeDinoAction(70), { type: "buyMarket", args: { market_id: "orient", tier: 1, market_index: 0, slot_index: 12 } });
+  assert.deepEqual(decodeDinoAction(82), { type: "reserveDeck", args: { market_id: "orient", tier: 1 } });
+  assert.deepEqual(decodeDinoAction(198), { type: "strongholdConquestSkip", args: {} });
 });
 
 test("builds DinoBoard walker-style public snapshots with reserve visibility", () => {
@@ -146,6 +156,8 @@ test("v2 public snapshots preserve the existing base v1 sparse snapshot", () => 
   assert.equal(v2.schema, "dinoboard-splendor-public-snapshot-v2");
   assert.equal(v2.base_wire_schema, "dinoboard-splendor2p-wire-v1");
   assert.equal(v2.module_mask, DINOBOARD_MODULE_MASK_BITS.base);
+  assert.equal(v2.action_pool.encoding, DINOBOARD_EXPANDED_ACTION_POOL_ENCODING);
+  assert.equal(v2.action_pool.action_space, DINOBOARD_EXPANDED_ACTION_SPACE);
   assert.deepEqual(v2.base_v1_public_snapshot, v1);
 
   const baseSlot = v2.market_slots.find((slot) => slot.slot_id === "base:t1:s0");
@@ -212,12 +224,42 @@ test("v2 public snapshots represent Orient slots without fake ability actions", 
   assert.equal(orientSlot.expansion, "Orient");
   assert.equal(orientSlot.card.ability.code, "reserve_noble");
   assert.deepEqual(orientSlot.legal_actions.map((action) => action.kind), ["buy", "reserve"]);
-  assert.ok(orientSlot.legal_actions.every((action) => action.status === "pending_engine_support"));
-  assert.ok(orientSlot.legal_actions.every((action) => action.executable === false));
+  assert.deepEqual(orientSlot.legal_actions.map((action) => action.action_id), [70, 76]);
+  assert.ok(orientSlot.legal_actions.every((action) => action.status === "expansion_v1_candidate"));
+  assert.ok(orientSlot.legal_actions.every((action) => action.executable === true));
   assert.ok(orientSlot.legal_actions.every((action) => action.legacy_action_id === null));
   assert.equal(snapshot.legal_actions.some((action) => action.kind === "card_ability"), false);
   assert.equal(snapshot.pending[0].kind, "card_ability");
   assert.equal(snapshot.pending[0].status, "metadata_only");
+});
+
+test("v2 public snapshots expose staged Orient and Stronghold resolution actions", () => {
+  const expansionState = {
+    schema: "zephyrlabs-gemtable-bga-v2",
+    base_schema: "zephyrlabs-gemtable-bga-v1",
+    base_state: state({
+      current: 0,
+      players: [player(0, { purchased: [blueStarter] }), player(1)]
+    }),
+    players: [player(0, { purchased: [blueStarter] }), player(1)],
+    current: 0,
+    awaitingOrientAction: {
+      queue: [{ type: "copy_bonus", card_id: "orient-201" }]
+    },
+    awaitingStrongholdConquest: {
+      targets: [{ market_id: "base", tier: 1, index: 0, slot_id: "base:t1:s0" }]
+    },
+    strongholds: { placements: { "base:t1:s0": [0, 0, 0] } },
+    market_areas: {
+      base: { id: "base", expansion: null, tiers: { 1: [blueStarter], 2: [], 3: [] } },
+      orient: { id: "orient", expansion: "Orient", tiers: { 1: [], 2: [], 3: [] } }
+    }
+  };
+
+  const snapshot = buildExpansionPublicSnapshot(expansionState, 1);
+  assert.ok(snapshot.resolution_actions.some((action) => action.kind === "orient_copy_color" && action.action_id === 104));
+  assert.ok(snapshot.resolution_actions.some((action) => action.kind === "stronghold_conquest_buy" && action.action_id === 180));
+  assert.ok(snapshot.resolution_actions.some((action) => action.kind === "stronghold_conquest_skip" && action.action_id === 198));
 });
 
 test("converts Gem Table replay to the v2 expansion-ready wire contract", () => {

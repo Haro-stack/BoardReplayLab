@@ -32,6 +32,51 @@ const THREE_COLOR_COMBOS = [
   ["green", "red", "black"]
 ];
 
+const DINOBOARD_EXPANDED_ACTION_POOL_ENCODING = "splendor2p_orient_stronghold_v1";
+const DINOBOARD_EXPANDED_ACTION_SPACE = 199;
+const EXPANDED_SLOT_COUNT = 18;
+const ORIENT_BUY_OFFSET = 70;
+const ORIENT_RESERVE_OFFSET = 76;
+const ORIENT_RESERVE_DECK_OFFSET = 82;
+const ORIENT_FREE_CARD_OFFSET = 85;
+const ORIENT_COPY_COLOR_OFFSET = 103;
+const STRONGHOLD_PLACE_OFFSET = 108;
+const STRONGHOLD_MOVE_SOURCE_OFFSET = 126;
+const STRONGHOLD_MOVE_TARGET_OFFSET = 144;
+const STRONGHOLD_REMOVE_OFFSET = 162;
+const STRONGHOLD_CONQUEST_BUY_OFFSET = 180;
+const STRONGHOLD_CONQUEST_SKIP_ACTION = 198;
+
+const DINOBOARD_EXPANDED_ACTION_RANGES = Object.freeze([
+  { start: 0, end: 11, kind: "buy_market", meaning: "Buy base visible market card: 3 tiers x 4 slots" },
+  { start: 12, end: 23, kind: "reserve_market", meaning: "Reserve base visible market card: 3 tiers x 4 slots" },
+  { start: 24, end: 26, kind: "reserve_deck", meaning: "Reserve blind base deck card: tier 1..3" },
+  { start: 27, end: 29, kind: "buy_reserved", meaning: "Buy reserved card slot 0..2" },
+  { start: 30, end: 59, kind: "take_tokens", meaning: "Base token-take actions" },
+  { start: 60, end: 62, kind: "choose_noble", meaning: "Choose noble slot 0..2" },
+  { start: 63, end: 68, kind: "return_token", meaning: "Return token, including gold" },
+  { start: 69, end: 69, kind: "pass", meaning: "Pass" },
+  { start: 70, end: 75, kind: "orient_buy_market", meaning: "Buy Orient visible market card: 3 tiers x 2 slots" },
+  { start: 76, end: 81, kind: "orient_reserve_market", meaning: "Reserve Orient visible market card: 3 tiers x 2 slots" },
+  { start: 82, end: 84, kind: "orient_reserve_deck", meaning: "Reserve blind Orient deck card: tier 1..3" },
+  { start: 85, end: 102, kind: "orient_free_card", meaning: "Resolve Orient free-card choice over 18 visible slots" },
+  { start: 103, end: 107, kind: "orient_copy_color", meaning: "Resolve Orient copy-bonus color" },
+  { start: 108, end: 125, kind: "stronghold_place", meaning: "Resolve Stronghold placement target over 18 visible slots" },
+  { start: 126, end: 143, kind: "stronghold_move_source", meaning: "Select Stronghold move source over 18 visible slots" },
+  { start: 144, end: 161, kind: "stronghold_move_target", meaning: "Resolve Stronghold move target over 18 visible slots" },
+  { start: 162, end: 179, kind: "stronghold_remove", meaning: "Resolve Stronghold opponent-token removal over 18 visible slots" },
+  { start: 180, end: 197, kind: "stronghold_conquest_buy", meaning: "Resolve Stronghold conquest purchase target over 18 visible slots" },
+  { start: 198, end: 198, kind: "stronghold_conquest_skip", meaning: "Skip Stronghold conquest" }
+]);
+
+const DINOBOARD_EXPANDED_ACTION_POOL = Object.freeze({
+  encoding: DINOBOARD_EXPANDED_ACTION_POOL_ENCODING,
+  action_space: DINOBOARD_EXPANDED_ACTION_SPACE,
+  base_compatible_prefix: 70,
+  market_slot_order: "base:t1:s0..base:t3:s3, then orient:t1:s0..orient:t3:s1",
+  ranges: DINOBOARD_EXPANDED_ACTION_RANGES
+});
+
 const DINOBOARD_CARDS = [
   [1, 1, 0, [0, 0, 0, 0, 3]], [1, 1, 0, [1, 0, 0, 0, 2]], [1, 1, 0, [0, 0, 2, 0, 2]],
   [1, 1, 0, [1, 0, 2, 2, 0]], [1, 1, 0, [0, 1, 3, 1, 0]], [1, 1, 0, [1, 0, 1, 1, 1]],
@@ -116,6 +161,52 @@ function toSlotIndex(value) {
   return 0;
 }
 
+function marketIdFromArgs(args = {}) {
+  const direct = String(firstDefined(args.market_id, args.marketId, "") || "").toLowerCase();
+  if (direct === MARKET_AREA_IDS.ORIENT) return MARKET_AREA_IDS.ORIENT;
+  const slotId = String(firstDefined(args.market_slot_id, args.slot_id, "") || "").toLowerCase();
+  if (slotId.startsWith(`${MARKET_AREA_IDS.ORIENT}:`)) return MARKET_AREA_IDS.ORIENT;
+  return MARKET_AREA_IDS.BASE;
+}
+
+function expandedSlotIndex(marketId, tier, index) {
+  const tierIndex = toTier(tier) - 1;
+  const slot = toSlotIndex(index);
+  if (marketId === MARKET_AREA_IDS.ORIENT) {
+    if (slot >= 2) throw new Error(`Orient market slot out of range: ${slot}`);
+    return 12 + tierIndex * 2 + slot;
+  }
+  if (slot >= 4) throw new Error(`Base market slot out of range: ${slot}`);
+  return tierIndex * 4 + slot;
+}
+
+function expandedSlotRef(slotIndex) {
+  const slot = Number(slotIndex);
+  if (slot >= 0 && slot < 12) {
+    return {
+      market_id: MARKET_AREA_IDS.BASE,
+      tier: Math.floor(slot / 4) + 1,
+      market_index: slot % 4,
+      slot_index: slot
+    };
+  }
+  if (slot >= 12 && slot < EXPANDED_SLOT_COUNT) {
+    const local = slot - 12;
+    return {
+      market_id: MARKET_AREA_IDS.ORIENT,
+      tier: Math.floor(local / 2) + 1,
+      market_index: local % 2,
+      slot_index: slot
+    };
+  }
+  throw new Error(`Expanded Splendor slot index out of range: ${slotIndex}`);
+}
+
+function expandedActionStatus(actionId) {
+  if (actionId === null || actionId === undefined) return "pending_engine_support";
+  return Number(actionId) < 70 ? "base_v1_candidate" : "expansion_v1_candidate";
+}
+
 function comboIndex(combos, colors) {
   const sorted = colors.slice().sort((a, b) => COLORS.indexOf(a) - COLORS.indexOf(b));
   const key = sorted.join("|");
@@ -186,10 +277,43 @@ function playerScore(player) {
 
 export function encodeGemTableMoveAction(move) {
   const args = move.args || {};
-  if (move.type === "buyMarket") return Number(args.tier - 1) * 4 + Number(firstDefined(args.market_index, args.index, 0));
-  if (move.type === "reserveMarket") return 12 + Number(args.tier - 1) * 4 + Number(firstDefined(args.market_index, args.index, 0));
-  if (move.type === "reserveDeck") return 24 + Number(args.tier - 1);
+  if (move.type === "buyMarket") {
+    const marketId = marketIdFromArgs(args);
+    const slotIndex = expandedSlotIndex(marketId, args.tier, firstDefined(args.market_index, args.index, 0));
+    return marketId === MARKET_AREA_IDS.ORIENT ? ORIENT_BUY_OFFSET + slotIndex - 12 : slotIndex;
+  }
+  if (move.type === "reserveMarket") {
+    const marketId = marketIdFromArgs(args);
+    const slotIndex = expandedSlotIndex(marketId, args.tier, firstDefined(args.market_index, args.index, 0));
+    return marketId === MARKET_AREA_IDS.ORIENT ? ORIENT_RESERVE_OFFSET + slotIndex - 12 : 12 + slotIndex;
+  }
+  if (move.type === "reserveDeck") {
+    const marketId = marketIdFromArgs(args);
+    return marketId === MARKET_AREA_IDS.ORIENT ? ORIENT_RESERVE_DECK_OFFSET + Number(args.tier - 1) : 24 + Number(args.tier - 1);
+  }
   if (move.type === "buyReserved") return 27 + Number(firstDefined(args.reserved_index, args.index, 0));
+  if (move.type === "orientFreeCard") {
+    return ORIENT_FREE_CARD_OFFSET + expandedSlotIndex(marketIdFromArgs(args), args.tier, firstDefined(args.market_index, args.index, 0));
+  }
+  if (move.type === "orientCopyColor") {
+    return ORIENT_COPY_COLOR_OFFSET + colorIndex(args.color);
+  }
+  if (move.type === "strongholdPlace") {
+    return STRONGHOLD_PLACE_OFFSET + expandedSlotIndex(marketIdFromArgs(args), args.tier, firstDefined(args.market_index, args.index, 0));
+  }
+  if (move.type === "strongholdMoveSource") {
+    return STRONGHOLD_MOVE_SOURCE_OFFSET + expandedSlotIndex(marketIdFromArgs(args), args.tier, firstDefined(args.market_index, args.index, 0));
+  }
+  if (move.type === "strongholdMoveTarget") {
+    return STRONGHOLD_MOVE_TARGET_OFFSET + expandedSlotIndex(marketIdFromArgs(args), args.tier, firstDefined(args.market_index, args.index, 0));
+  }
+  if (move.type === "strongholdRemove") {
+    return STRONGHOLD_REMOVE_OFFSET + expandedSlotIndex(marketIdFromArgs(args), args.tier, firstDefined(args.market_index, args.index, 0));
+  }
+  if (move.type === "strongholdConquestBuy") {
+    return STRONGHOLD_CONQUEST_BUY_OFFSET + expandedSlotIndex(marketIdFromArgs(args), args.tier, firstDefined(args.market_index, args.index, 0));
+  }
+  if (move.type === "strongholdConquestSkip") return STRONGHOLD_CONQUEST_SKIP_ACTION;
   if (move.type === "chooseNoble") return 60 + Number(firstDefined(args.noble_slot, args.index, 0));
   if (move.type === "returnToken" || move.type === "discard") {
     const token = args.color || args.token;
@@ -227,6 +351,37 @@ export function decodeDinoAction(actionId, snapshot = null) {
   if (id >= 60 && id <= 62) return { type: "chooseNoble", args: { noble_slot: id - 60, noble_id: snapshot && snapshot.nobles ? snapshot.nobles[id - 60] : id - 60 } };
   if (id >= 63 && id <= 68) return { type: "returnToken", args: { color: ALL_TOKENS[id - 63] } };
   if (id === 69) return { type: "pass", args: {} };
+  if (id >= ORIENT_BUY_OFFSET && id < ORIENT_RESERVE_OFFSET) {
+    return { type: "buyMarket", args: expandedSlotRef(12 + id - ORIENT_BUY_OFFSET) };
+  }
+  if (id >= ORIENT_RESERVE_OFFSET && id < ORIENT_RESERVE_DECK_OFFSET) {
+    return { type: "reserveMarket", args: expandedSlotRef(12 + id - ORIENT_RESERVE_OFFSET) };
+  }
+  if (id >= ORIENT_RESERVE_DECK_OFFSET && id < ORIENT_FREE_CARD_OFFSET) {
+    return { type: "reserveDeck", args: { market_id: MARKET_AREA_IDS.ORIENT, tier: id - ORIENT_RESERVE_DECK_OFFSET + 1 } };
+  }
+  if (id >= ORIENT_FREE_CARD_OFFSET && id < ORIENT_COPY_COLOR_OFFSET) {
+    return { type: "orientFreeCard", args: expandedSlotRef(id - ORIENT_FREE_CARD_OFFSET) };
+  }
+  if (id >= ORIENT_COPY_COLOR_OFFSET && id < STRONGHOLD_PLACE_OFFSET) {
+    return { type: "orientCopyColor", args: { color: COLORS[id - ORIENT_COPY_COLOR_OFFSET] } };
+  }
+  if (id >= STRONGHOLD_PLACE_OFFSET && id < STRONGHOLD_MOVE_SOURCE_OFFSET) {
+    return { type: "strongholdPlace", args: expandedSlotRef(id - STRONGHOLD_PLACE_OFFSET) };
+  }
+  if (id >= STRONGHOLD_MOVE_SOURCE_OFFSET && id < STRONGHOLD_MOVE_TARGET_OFFSET) {
+    return { type: "strongholdMoveSource", args: expandedSlotRef(id - STRONGHOLD_MOVE_SOURCE_OFFSET) };
+  }
+  if (id >= STRONGHOLD_MOVE_TARGET_OFFSET && id < STRONGHOLD_REMOVE_OFFSET) {
+    return { type: "strongholdMoveTarget", args: expandedSlotRef(id - STRONGHOLD_MOVE_TARGET_OFFSET) };
+  }
+  if (id >= STRONGHOLD_REMOVE_OFFSET && id < STRONGHOLD_CONQUEST_BUY_OFFSET) {
+    return { type: "strongholdRemove", args: expandedSlotRef(id - STRONGHOLD_REMOVE_OFFSET) };
+  }
+  if (id >= STRONGHOLD_CONQUEST_BUY_OFFSET && id < STRONGHOLD_CONQUEST_SKIP_ACTION) {
+    return { type: "strongholdConquestBuy", args: expandedSlotRef(id - STRONGHOLD_CONQUEST_BUY_OFFSET) };
+  }
+  if (id === STRONGHOLD_CONQUEST_SKIP_ACTION) return { type: "strongholdConquestSkip", args: {} };
   throw new Error(`Unsupported DinoBoard action id for Splendor 2P: ${actionId}`);
 }
 
@@ -457,13 +612,29 @@ function slotLegacyActionId(kind, slot) {
   return encodeGemTableMoveAction({ type, args: { tier: slot.tier, market_index: slot.index } });
 }
 
+function slotExpandedActionId(kind, slot) {
+  if (slot.tier < 1 || slot.tier > 3) return null;
+  const type = kind === "buy" ? "buyMarket" : "reserveMarket";
+  try {
+    return encodeGemTableMoveAction({
+      type,
+      args: { tier: slot.tier, market_index: slot.index, market_id: slot.area }
+    });
+  } catch (_error) {
+    return null;
+  }
+}
+
 function slotAction(kind, slot) {
   const legacyActionId = slotLegacyActionId(kind, slot);
+  const actionId = slotExpandedActionId(kind, slot);
   const baseExecutable = Number.isInteger(legacyActionId);
+  const executable = Number.isInteger(actionId);
   return {
     id: `${kind}:${slot.slot_id}`,
     kind,
     type: kind === "buy" ? "buy_market_slot" : "reserve_market_slot",
+    action_id: actionId,
     target: {
       kind: "market_slot",
       slot_id: slot.slot_id,
@@ -471,8 +642,8 @@ function slotAction(kind, slot) {
       tier: slot.tier,
       index: slot.index
     },
-    status: baseExecutable ? "base_v1_candidate" : "pending_engine_support",
-    executable: baseExecutable,
+    status: expandedActionStatus(actionId),
+    executable,
     legacy_action_id: legacyActionId,
     legacy_args: baseExecutable ? { tier: slot.tier, market_index: slot.index } : null
   };
@@ -540,11 +711,170 @@ function moduleMask(modules) {
   return modules.reduce((mask, key) => mask | (DINOBOARD_MODULE_MASK_BITS[key] || 0), 0);
 }
 
+function activePlayerIndex(state) {
+  const current = Number(state && state.current);
+  if (Number.isInteger(current) && current >= 0) return current;
+  const activeId = state && state.gamestate && state.gamestate.active_player;
+  const players = state && state.players;
+  if (Array.isArray(players) && activeId !== undefined && activeId !== null) {
+    const index = players.findIndex((player) => String(player && player.id) === String(activeId));
+    if (index >= 0) return index;
+  }
+  return 0;
+}
+
+function resolutionSlotAction(kind, type, offset, slot) {
+  const actionId = offset + expandedSlotIndex(slot.area, slot.tier, slot.index);
+  return {
+    id: `${kind}:${slot.slot_id}`,
+    kind,
+    type,
+    action_id: actionId,
+    status: "expansion_v1_candidate",
+    executable: true,
+    target: {
+      kind: "market_slot",
+      slot_id: slot.slot_id,
+      area: slot.area,
+      tier: slot.tier,
+      index: slot.index
+    },
+    legacy_action_id: null,
+    legacy_args: null
+  };
+}
+
+function orientCopyColorAction(color) {
+  return {
+    id: `orient_copy_color:${color}`,
+    kind: "orient_copy_color",
+    type: "orient_copy_color",
+    action_id: ORIENT_COPY_COLOR_OFFSET + colorIndex(color),
+    status: "expansion_v1_candidate",
+    executable: true,
+    target: { kind: "bonus_color", color },
+    legacy_action_id: null,
+    legacy_args: null
+  };
+}
+
+function strongholdHolders(state, slotId) {
+  const placements = state && state.strongholds && state.strongholds.placements || {};
+  const raw = placements[slotId];
+  return Array.isArray(raw) ? raw.map((holder) => Number(holder)).filter(Number.isInteger) : [];
+}
+
+function playerStrongholdSupplyForSnapshot(state, playerIndex) {
+  const placements = state && state.strongholds && state.strongholds.placements || {};
+  let onBoard = 0;
+  Object.keys(placements).forEach((slotId) => {
+    strongholdHolders(state, slotId).forEach((holder) => {
+      if (holder === playerIndex) onBoard += 1;
+    });
+  });
+  return Math.max(0, 3 - onBoard);
+}
+
+function canPlaceOrMoveStronghold(state, slotId, playerIndex) {
+  const holders = strongholdHolders(state, slotId);
+  if (holders.some((holder) => holder !== playerIndex)) return false;
+  return holders.filter((holder) => holder === playerIndex).length < 3;
+}
+
+function canRemoveStronghold(state, slotId, playerIndex) {
+  const holders = strongholdHolders(state, slotId);
+  return holders.length === 1 && holders[0] !== playerIndex;
+}
+
+function strongholdConquestSlotEligible(state, slotId, playerIndex) {
+  const holders = strongholdHolders(state, slotId);
+  return holders.length === 3 && holders.every((holder) => holder === playerIndex);
+}
+
+function slotMatchesConquestTarget(slot, target) {
+  if (!target) return false;
+  const slotId = firstDefined(target.slot_id, target.slotId, "");
+  if (slotId && String(slotId) === slot.slot_id) return true;
+  const marketId = String(firstDefined(target.market_id, target.marketId, MARKET_AREA_IDS.BASE));
+  return marketId === slot.area &&
+    toTier(firstDefined(target.tier, 1)) === slot.tier &&
+    toSlotIndex(firstDefined(target.market_index, target.index, 0)) === slot.index;
+}
+
+function expansionResolutionActions(state, marketSlots) {
+  const slots = marketSlots || [];
+  const actions = [];
+  const playerIndex = activePlayerIndex(state);
+  const orientAction = state && (state.awaitingOrientAction || state.awaiting && state.awaiting.orient_action);
+  const orientTask = orientAction && Array.isArray(orientAction.queue) ? orientAction.queue[0] : null;
+  if (orientTask && orientTask.type === "free_card") {
+    slots
+      .filter((slot) => slot.tier === toTier(orientTask.tier))
+      .forEach((slot) => actions.push(resolutionSlotAction("orient_free_card", "orient_free_card", ORIENT_FREE_CARD_OFFSET, slot)));
+  } else if (orientTask && orientTask.type === "copy_bonus") {
+    const players = state && state.players || [];
+    const purchased = players[playerIndex] && Array.isArray(players[playerIndex].purchased) ? players[playerIndex].purchased : [];
+    const colors = new Set();
+    purchased.forEach((card) => {
+      if (!card || card.id === orientTask.card_id) return;
+      const color = String(firstDefined(card.copied_color, card.color, ""));
+      if (COLORS.includes(color)) colors.add(color);
+    });
+    Array.from(colors).sort((a, b) => COLORS.indexOf(a) - COLORS.indexOf(b)).forEach((color) => {
+      actions.push(orientCopyColorAction(color));
+    });
+  }
+
+  const strongholdAction = state && (state.awaitingStrongholdAction || state.awaiting && state.awaiting.stronghold_action);
+  if (strongholdAction) {
+    const selectedSource = String(firstDefined(strongholdAction.selected_source_slot_id, ""));
+    if (selectedSource) {
+      slots
+        .filter((slot) => slot.slot_id !== selectedSource && canPlaceOrMoveStronghold(state, slot.slot_id, playerIndex))
+        .forEach((slot) => actions.push(resolutionSlotAction("stronghold_move_target", "stronghold_move_target", STRONGHOLD_MOVE_TARGET_OFFSET, slot)));
+    } else {
+      if (playerStrongholdSupplyForSnapshot(state, playerIndex) > 0) {
+        slots
+          .filter((slot) => canPlaceOrMoveStronghold(state, slot.slot_id, playerIndex))
+          .forEach((slot) => actions.push(resolutionSlotAction("stronghold_place", "stronghold_place", STRONGHOLD_PLACE_OFFSET, slot)));
+      }
+      slots
+        .filter((slot) => strongholdHolders(state, slot.slot_id).includes(playerIndex))
+        .forEach((slot) => actions.push(resolutionSlotAction("stronghold_move_source", "stronghold_move_source", STRONGHOLD_MOVE_SOURCE_OFFSET, slot)));
+      slots
+        .filter((slot) => canRemoveStronghold(state, slot.slot_id, playerIndex))
+        .forEach((slot) => actions.push(resolutionSlotAction("stronghold_remove", "stronghold_remove", STRONGHOLD_REMOVE_OFFSET, slot)));
+    }
+  }
+
+  const conquest = state && (state.awaitingStrongholdConquest || state.awaiting && state.awaiting.stronghold_conquest);
+  if (conquest) {
+    const targets = Array.isArray(conquest.targets) ? conquest.targets : [];
+    slots
+      .filter((slot) => targets.length ? targets.some((target) => slotMatchesConquestTarget(slot, target)) : strongholdConquestSlotEligible(state, slot.slot_id, playerIndex))
+      .forEach((slot) => actions.push(resolutionSlotAction("stronghold_conquest_buy", "stronghold_conquest_buy", STRONGHOLD_CONQUEST_BUY_OFFSET, slot)));
+    actions.push({
+      id: "stronghold_conquest_skip",
+      kind: "stronghold_conquest_skip",
+      type: "stronghold_conquest_skip",
+      action_id: STRONGHOLD_CONQUEST_SKIP_ACTION,
+      status: "expansion_v1_candidate",
+      executable: true,
+      target: { kind: "none" },
+      legacy_action_id: null,
+      legacy_args: null
+    });
+  }
+
+  return actions;
+}
+
 export function buildExpansionPublicSnapshot(state, perspective = 1) {
   const normalized = sourceState(state);
   const baseState = expansionBaseState(normalized);
   const market_slots = expansionMarketSlots(normalized);
   const modules = moduleKeysForSnapshot(normalized, market_slots);
+  const resolution_actions = expansionResolutionActions(normalized, market_slots);
   return {
     schema: DINOBOARD_EXPANSION_PUBLIC_SNAPSHOT_SCHEMA,
     base_wire_schema: DINOBOARD_SCHEMA,
@@ -553,9 +883,11 @@ export function buildExpansionPublicSnapshot(state, perspective = 1) {
     module_mask: moduleMask(modules),
     active_modules: modules,
     module_bits: DINOBOARD_MODULE_MASK_BITS,
+    action_pool: DINOBOARD_EXPANDED_ACTION_POOL,
     base_v1_public_snapshot: baseState ? buildPublicSnapshot(baseState, perspective) : null,
     market_slots,
-    legal_actions: market_slots.flatMap((slot) => slot.legal_actions),
+    resolution_actions,
+    legal_actions: market_slots.flatMap((slot) => slot.legal_actions).concat(resolution_actions),
     pending: market_slots.flatMap((slot) => slot.pending)
   };
 }
@@ -657,14 +989,15 @@ export function convertGemTableReplayToDinoBoardV2(replay, options = {}) {
   (replay.moves || []).forEach((move) => {
     const afterState = move.state_after && sourceState(move.state_after.source_state || move.state_after);
     if (!afterState) throw new Error(`Move ${move.move_id || "?"} is missing state_after.source_state.`);
+    const actionId = tryEncodeGemTableMoveAction(move);
     observations.push({
       move_id: move.move_id,
       actor: actorIndexForMove(beforeState, move),
-      action_id: tryEncodeGemTableMoveAction(move),
+      action_id: actionId,
       action: {
         type: move.type || "",
         args: clone(move.args || {}),
-        status: tryEncodeGemTableMoveAction(move) === null ? "pending_engine_support" : "base_v1_candidate"
+        status: expandedActionStatus(actionId)
       },
       public_snapshot: buildExpansionPublicSnapshot(afterState, aiSeat)
     });
@@ -726,6 +1059,10 @@ export function convertDinoBoardReplayToGemTable(payload) {
 }
 
 export {
+  DINOBOARD_EXPANDED_ACTION_POOL,
+  DINOBOARD_EXPANDED_ACTION_POOL_ENCODING,
+  DINOBOARD_EXPANDED_ACTION_RANGES,
+  DINOBOARD_EXPANDED_ACTION_SPACE,
   DINOBOARD_EXPANSION_PUBLIC_SNAPSHOT_SCHEMA,
   DINOBOARD_EXPANSION_SCHEMA,
   DINOBOARD_MODULE_MASK_BITS,

@@ -328,6 +328,11 @@ add module-aware market slot metadata for training fixtures.
     "strongholds": 16,
     "silk_road": 32
   },
+  "action_pool": {
+    "encoding": "splendor2p_orient_stronghold_v1",
+    "action_space": 199,
+    "base_compatible_prefix": 70
+  },
   "base_v1_public_snapshot": {},
   "market_slots": [
     {
@@ -351,16 +356,18 @@ add module-aware market slot metadata for training fixtures.
           "id": "buy:orient:t1:s0",
           "kind": "buy",
           "type": "buy_market_slot",
-          "status": "pending_engine_support",
-          "executable": false,
+          "action_id": 70,
+          "status": "expansion_v1_candidate",
+          "executable": true,
           "legacy_action_id": null
         },
         {
           "id": "reserve:orient:t1:s0",
           "kind": "reserve",
           "type": "reserve_market_slot",
-          "status": "pending_engine_support",
-          "executable": false,
+          "action_id": 76,
+          "status": "expansion_v1_candidate",
+          "executable": true,
           "legacy_action_id": null
         }
       ],
@@ -373,6 +380,7 @@ add module-aware market slot metadata for training fixtures.
       ]
     }
   ],
+  "resolution_actions": [],
   "legal_actions": [],
   "pending": []
 }
@@ -380,10 +388,15 @@ add module-aware market slot metadata for training fixtures.
 
 Base slots use stable ids such as `base:t1:s0`, keep legacy tier/index args,
 and carry base v1 action ids when they still fit the `0..23` buy/reserve
-ranges. Orient slots use the same `area:tier:slot` identity contract. Gem Table
-can execute the Orient effects, while the DinoBoard v1 action id space still
-marks Orient buy/reserve actions as `pending_engine_support` until an expanded
-DinoBoard policy/action head is available.
+ranges. Orient slots use the same `area:tier:slot` identity contract and carry
+expanded action ids in the `70..84` range. `legacy_action_id` remains `null`
+for non-base actions so old 70-action consumers can reject them cleanly.
+
+The action pool is `splendor2p_orient_stronghold_v1`. Its first 70 ids are
+bit-for-bit compatible with `dinoboard-splendor2p-wire-v1`; ids `70..198`
+represent Orient market/deck actions plus staged Orient and Stronghold
+resolution choices. `resolution_actions` is populated only when the source
+state is in an Orient ability or Stronghold follow-up state.
 
 Action id ranges:
 
@@ -400,6 +413,22 @@ Action id ranges:
 | `60..62` | Choose noble slot 0..2 |
 | `63..68` | Return token, including gold |
 | `69` | Pass |
+| `70..75` | Buy Orient visible market card: 3 tiers x 2 slots |
+| `76..81` | Reserve Orient visible market card: 3 tiers x 2 slots |
+| `82..84` | Reserve blind from Orient deck: tier 1..3 |
+| `85..102` | Resolve Orient free-card choice over 18 visible slots |
+| `103..107` | Resolve Orient copy-bonus color |
+| `108..125` | Resolve Stronghold placement target |
+| `126..143` | Select Stronghold move source |
+| `144..161` | Resolve Stronghold move target |
+| `162..179` | Resolve Stronghold opponent-token removal |
+| `180..197` | Resolve Stronghold conquest purchase target |
+| `198` | Skip Stronghold conquest |
+
+Expanded visible-slot order is fixed: `base:t1:s0..base:t3:s3`, then
+`orient:t1:s0..orient:t3:s1`. Orient copy is encoded by copied color, not by
+source card id; Gem Table resolves that color to the first legal purchased card
+of that color, because the copied color is the rule-relevant effect.
 
 ## Conversion Compatibility
 
