@@ -44,3 +44,7 @@ npm run convert:splendor -- --in bga-replays/bga-table-854928957-replay.json
 See [`splendor/README.md`](splendor/README.md) for login options, output files,
 schema overviews, BGA compatibility notes, DinoBoard bridge details, and the
 current expansion support matrix.
+
+## License
+
+Original work in this repository is available under [MITNC-1.0 (MIT + NO CLAUDE)](LICENSE). Third-party materials retain their own licenses. Versions previously distributed under MIT retain that license.
